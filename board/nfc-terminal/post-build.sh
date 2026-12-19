@@ -212,7 +212,7 @@ done
 
 if [ ! -c "$NFC_DEV" ]; then
     echo "ERROR: NFC device $NFC_DEV not found!"
-    echo "Check: lsmod | grep pn5xx"
+    echo "Check: lsmod | grep nxpnfc"
     echo "       dmesg | grep -i nfc"
     echo ""
     echo "Press Enter to retry..."
@@ -349,7 +349,6 @@ chmod 755 ${TARGET_DIR}/etc/init.d/S99zz-reboot-guard
 
 # Copy boot splash logo to target
 mkdir -p ${TARGET_DIR}/usr/share/images
-#cp ${BOARD_DIR}/logo-dfs.png ${TARGET_DIR}/usr/share/images/splash.png
 cp ${BOARD_DIR}/logo-mid.png ${TARGET_DIR}/usr/share/images/splash.png
 
 # Create early splash screen init script - runs as early as possible
@@ -667,7 +666,7 @@ if [ -f "${BINARIES_DIR}/rpi-firmware/overlays/overlay_map.dtb" ]; then
     cp "${BINARIES_DIR}/rpi-firmware/overlays/overlay_map.dtb" "${TARGET_DIR}/boot/overlays/"
 fi
 
-# Copy custom package overlays (nfc-pn7150, st7703-gx040hd, ft6336u-gx040hd)
+# Copy custom package overlays (nfc-pn7160, st7703-gx040hd[-i2c], ft6336u-gx040hd)
 if [ -d "${BINARIES_DIR}/overlays" ]; then
     cp -a "${BINARIES_DIR}/overlays/"*.dtbo "${TARGET_DIR}/boot/overlays/" 2>/dev/null || true
 fi

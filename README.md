@@ -18,31 +18,36 @@ https://github.com/user-attachments/assets/87c0f37a-04db-4ac4-80f2-3ddab294f5bf.
 
 ## Target Hardware
 
-- **Board**: Raspberry Pi Compute Module 4 (**RAM**: 1GB, **Storage**: 8GB eMMC, **WiFi/BT**: None)
-- **Carrier**: [dotstartech/wall-panel](https://github.com/dotstartech/wall-panel)
+- **Board**: Raspberry Pi Compute Module 4 (**RAM**: 1GB, **Storage**: 8GB eMMC, **WiFi**: optional, **BT**: disabled)
+- **Carrier**: [dotstartech/wall-panel](https://github.com/dotstartech/wall-panel) (rev 5 or later)
 - **Display**: GX040HD-30MB-A1 (720x720 IPS LCD with ST7703 controller)
+- **Backlight**: TI LM3630A (I2C0 @ 0x36)
 - **Touch**: FocalTech FT6336U (I2C0 @ 0x48)
-- **NFC**: NXP PN7150 (I2C1 @ 0x28)
+- **NFC**: NXP PN7160 (I2C1 @ 0x28)
 - **RTC**: DS3231 (I2C1 @ 0x68)
 - **Microphone**: Adafruit I2S MEMS SPH0645LM4H
+
+> **Note**: The default configuration targets carrier rev 5 or later (LM3630A backlight) with a PN7160. Earlier carrier revisions (PWM backlight) are not supported out of the box, and PN7150-based boards are no longer supported.
 
 ## Features
 
 - Linux Kernel 6.12 (Raspberry Pi fork)
 - [ST7703 display panel driver](https://github.com/dotstartech/st7703-gx040hd-driver)
+- LM3630A I2C backlight with perceptually uniform brightness steps
 - FT6336U touchscreen support
-- PN7150 NFC with kernel driver (pn5xx_i2c) and libnfc-nci
+- PN7160 NFC (NCI 2.0) with kernel driver (nxpnfc) and libnfc-nci
 - DS3231 RTC support
 - I2S MEMS microphone support (Adafruit SPH0645LM4H)
 - RAUC OTA updates with A/B rootfs partition scheme
 - I2C interface enabled (I2C0 and I2C1)
 - USB Ethernet (smsc95xx for PoE backplate)
+- WiFi on CM4 variants with on-board wireless (brcmfmac, wpa_supplicant)
 
 ## Directory Structure
 
 ```
 nfc-terminal-image/
-├── buildroot/                 # Buildroot source (submodule, 2026.02.x)
+├── buildroot/                 # Buildroot source (separate clone, not tracked, 2026.02.x)
 ├── board/nfc-terminal/        # Board-specific files
 │   ├── config.txt             # Raspberry Pi boot configuration
 │   ├── cmdline.txt            # Kernel command line
@@ -51,7 +56,7 @@ nfc-terminal-image/
 │   ├── logo-mid.png           # Boot splash image
 │   ├── nfc-diag.sh            # NFC diagnostics script
 │   ├── overlays/              # Device tree overlays
-│   │   └── nfc-pn7150.dts     # NFC PN7150 overlay
+│   │   └── nfc-pn7160.dts     # NFC PN7160 overlay
 │   ├── rauc/                  # RAUC OTA update configuration
 │   │   ├── system.conf        # RAUC system config (slots, bootloader)
 │   │   ├── rauc-boot-handler  # Custom A/B bootloader backend script
@@ -62,16 +67,17 @@ nfc-terminal-image/
 ├── configs/                   # Buildroot defconfigs
 │   └── nfc_terminal_cm4_defconfig
 ├── docs/                      # Reference documentation
-│   └── AN11697.pdf            # NXP PN7150 Linux integration guide
+│   ├── AN13287.pdf            # NXP PN7160 Linux porting guide
+│   └── MQTT-TLS-IMPLEMENTATION.md # MQTT over TLS implementation notes
 ├── external/                  # Buildroot external tree hooks
 ├── package/                   # Custom Buildroot packages
-│   ├── libnfc-nci/            # NFC userspace library (NXP)
+│   ├── libnfc-nci/            # NFC userspace library (NXP NCI2.0-R1.1, patched)
 │   ├── nfc-lvgl-app/          # LVGL touchscreen UI application
 │   │   ├── src/               # Application source (C, LVGL, fonts)
 │   │   ├── images/            # UI image assets
 │   │   └── nfc-console        # Init wrapper script
-│   ├── pn5xx-i2c/             # PN7150 NFC kernel driver (out-of-tree)
-│   └── st7703-gx040hd/        # ST7703 MIPI DSI panel driver package
+│   ├── nxpnfc/                # PN7160 NFC kernel driver (out-of-tree)
+│   └── st7703-gx040hd/        # ST7703 panel and LM3630A backlight driver package
 ├── patches/                   # Buildroot package patches
 │   └── buildroot/
 │       └── 0001-paho-mqtt-c-enable-MQTT5.patch
@@ -82,7 +88,6 @@ nfc-terminal-image/
 ├── external.desc              # External tree descriptor
 ├── external.mk                # External tree makefile
 ├── Config.in                  # External tree Kconfig
-├── ROADMAP.md                 # Future development plans
 ├── LICENSE                    # Project license
 └── README.md                  # This file
 ```
@@ -123,7 +128,7 @@ This configures Buildroot with the external tree and builds everything.
 | `./build.sh savedefconfig` | Save current config back to defconfig file |
 | `./build.sh clean` | Remove build artifacts (keeps config) |
 | `./build.sh distclean` | Remove ALL build artifacts and configuration |
-| `./build.sh rebuild-kernel` | Rebuild only the Linux kernel |
+| `./build.sh rebuild-kernel` | Rebuild the Linux kernel and all out-of-tree modules |
 | `./build.sh rebuild-driver` | Rebuild only the ST7703 display driver |
 | `./build.sh rebuild-demoapp` | Rebuild the nfc-lvgl-app demo |
 | `./build.sh flash /dev/sdX` | Flash built image to SD card or eMMC device |
@@ -194,7 +199,7 @@ QEMU doesn't have Raspberry Pi 4/CM4 machine emulation, so the script uses the g
 - Basic userspace and shell access
 
 **What doesn't work (requires real hardware):**
-- NFC (`/dev/pn544` won't exist - nfc-console will timeout after 30s)
+- NFC (`/dev/nxpnfc` won't exist - nfc-console will timeout after 30s)
 - Display (ST7703) and touch
 - I2C, GPIO, and other Pi-specific peripherals
 
@@ -212,21 +217,21 @@ Key display, I2C, I2S and peripheral settings in `/boot/config.txt`:
 ```ini
 # I2C
 dtparam=i2c_arm=on    # I2C1 (GPIO 2/3) - RTC, NFC
-dtparam=i2c_vc=on     # I2C0 (GPIO 0/1) - Touch controller
+dtparam=i2c_vc=on     # I2C0 (GPIO 0/1) - Touch controller, backlight
 
 # I2S
 dtparam=i2s=on
 
-# Display
+# Display (panel overlay with LM3630A I2C backlight)
 dtoverlay=vc4-kms-v3d
-dtoverlay=st7703-gx040hd
+dtoverlay=st7703-gx040hd-i2c
 dtoverlay=ft6336u-gx040hd
 
 # DS3231 RTC on I2C1
 dtoverlay=i2c-rtc,ds3231
 
-# PN7150 NFC on I2C1 with kernel driver
-dtoverlay=nfc-pn7150
+# PN7160 NFC on I2C1 with kernel driver
+dtoverlay=nfc-pn7160
 
 # SPH0645LM4H mic uses the Google VoiceHAT soundcard driver via I2S
 dtoverlay=googlevoicehat-soundcard
@@ -236,80 +241,98 @@ dtoverlay=googlevoicehat-soundcard
 
 | Bus | Address | Device | Driver |
 |-----|---------|--------|--------|
+| I2C0 (i2c_vc) | 0x36 | LM3630A Backlight Driver | lm3630a-gx040hd |
 | I2C0 (i2c_vc) | 0x48 | FT6336U Touch Controller | edt_ft5x06 |
-| I2C1 (i2c_arm) | 0x28 | PN7150 NFC Controller | pn5xx_i2c |
+| I2C1 (i2c_arm) | 0x28 | PN7160 NFC Controller | nxpnfc_i2c |
 | I2C1 (i2c_arm) | 0x68 | DS3231 RTC | rtc-ds1307 |
 
-- **I2C0** (GPIO 0/1): Reserved for DSI display peripherals (touch controller)
+- **I2C0** (GPIO 0/1): Reserved for DSI display peripherals (touch controller, backlight)
 - **I2C1** (GPIO 2/3): General peripherals (RTC, NFC, user devices)
 
 ## NFC Architecture
 
-The NFC subsystem uses NXP's PN7150 chip interfaced via I2C, with kernel-level GPIO control as recommended by NXP's Linux integration guide ([AN11697](docs/AN11697.pdf), sections 3.1 and 4.2).
+The NFC subsystem uses NXP's PN7160 chip (NCI 2.0) interfaced via I2C, with kernel-level GPIO control as described in NXP's PN7160 Linux porting guide ([AN13287](docs/AN13287.pdf), section 4.1).
 
 ### Software Stack
 
 ```
 ┌─────────────────────────────────────────────┐
-│           nfcDemoApp (poll mode)            │  User Application
+│    nfc-lvgl-app / nfcDemoApp (poll mode)    │  User Application
 ├─────────────────────────────────────────────┤
-│              libnfc-nci (R2.4)              │  NFC Middleware
-│        (dotstartech/linux_libnfc-nci)       │
+│          libnfc-nci (NCI2.0-R1.1)           │  NFC Middleware
+│  (NXPNFCLinux/linux_libnfc-nci + patches)   │
 ├─────────────────────────────────────────────┤
-│         /dev/pn544 (char device)            │  Device Node
+│         /dev/nxpnfc (char device)           │  Device Node
 ├─────────────────────────────────────────────┤
-│           pn5xx_i2c.ko (kernel)             │  Kernel Driver
+│           nxpnfc_i2c.ko (kernel)            │  Kernel Driver
 │      (GPIO control, I2C communication)      │
 ├─────────────────────────────────────────────┤
-│    i2c1 @ 0x28    │    GPIO5 (INT)          │  Hardware
+│    i2c1 @ 0x28    │    GPIO5 (IRQ)          │  Hardware
 │                   │    GPIO6 (VEN)          │
+│                   │    GPIO7 (DWL_REQ)      │
 ├───────────────────┴─────────────────────────┤
-│              NXP PN7150 Chip                │
+│              NXP PN7160 Chip                │
 └─────────────────────────────────────────────┘
 ```
 
-**Key design choice:** The `--enable-alt` flag for libnfc-nci (userspace GPIO control via sysfs) does **not** work on modern kernels/CM4 because the GPIO sysfs interface fails for GPIOs managed by pinctrl. The kernel driver approach handles GPIO control internally, which is more reliable.
+**Key design choice:** libnfc-nci talks to the chip through the kernel driver (`NXP_TRANSPORT=0x00` and `NXP_NFC_DEV_NODE="/dev/nxpnfc"` in `/etc/libnfc-nxp.conf`, both upstream defaults). The alternative userspace transport (`ALT_I2C`, GPIO control via sysfs, AN13287 section 4.2) is not used because the GPIO sysfs interface fails on modern kernels/CM4 for GPIOs managed by pinctrl. The kernel driver handles GPIO control internally, which is more reliable.
 
-### pn5xx Kernel Driver (Kernel 6.x Patches)
+### nxpnfc Kernel Driver (Kernel 6.x Patches)
 
-The pn5xx_i2c driver from NXP required several modifications to compile on Linux kernel 6.x:
+The I2C part of NXP's [nxpnfc](https://github.com/NXPNFCLinux/nxpnfc) driver is vendored in `package/nxpnfc/` and built out-of-tree as `nxpnfc_i2c.ko`. It required several modifications to compile on Linux kernel 6.x:
 
 | Original Code | Fixed Code | Reason |
 |---------------|------------|--------|
-| `pr_warning(...)` | `pr_warn(...)` | `pr_warning` removed in kernel 5.x |
-| `no_llseek` | `noop_llseek` | `no_llseek` removed in kernel 6.x |
-| `of_get_named_gpio_flags(node, name, 0, &flags)` | `of_get_named_gpio(node, name, 0)` | API simplified, flags parameter removed |
-| `static int pn54x_probe(struct i2c_client *client, const struct i2c_device_id *id)` | `static int pn54x_probe(struct i2c_client *client)` | `i2c_device_id` parameter removed in 6.3+ |
-| `static int pn54x_remove(...)` | `static void pn54x_remove(...)` | Return type changed to void in 6.1+ |
+| `no_llseek` | `noop_llseek` | `no_llseek` removed in kernel 6.12 |
+| `int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)` | `int nfc_i2c_dev_probe(struct i2c_client *client)` | `i2c_device_id` parameter removed in 6.3+ |
+| `int nfc_i2c_dev_remove(...)` | `void nfc_i2c_dev_remove(...)` | Return type changed to void in 6.1+ |
+| `class_create(THIS_MODULE, classname)` | `class_create(classname)` | Module parameter removed in 6.4+ |
 
-The patched source is located at `package/pn5xx-i2c/pn5xx_i2c.c`.
+The driver creates `/dev/nxpnfc`, the default device node of libnfc-nci NCI2.0, so no device node override is needed.
+
+### libnfc-nci (NCI 2.0)
+
+The userspace stack is NXP's [linux_libnfc-nci](https://github.com/NXPNFCLinux/linux_libnfc-nci) release `NCI2.0-R1.1`, built with the patches in `package/libnfc-nci/`:
+
+| Patch | Purpose |
+|-------|---------|
+| `0001-fix-pointer-comparison-doReadT4tData` | Fix a pointer comparison that GCC 13+ rejects |
+| `0003-use-etc-config-paths` | Read the configuration from `/etc` instead of `/usr/local/etc` and keep NFA storage and config state on `/data` |
+| `0004-fix-split-npos-truncation` | Fix a 64-bit `std::string::npos` truncation that aborted the stack on byte-array config values |
+| `0005-pn7160-nfa-proprietary-defaults` | Compile in NXP's PN7160 protocol/discovery mappings (the AOSP defaults make `RF_DISCOVER_CMD` fail with `SYNTAX_ERROR`) |
+| `0006-persist-config-stamp-on-data` | Keep the applied-config stamp on `/data` instead of tmpfs, so the slow one-time config pass does not run on every boot |
+| `0007-drop-b-prime-poll` | Never poll for B-prime, which the PN7160 rejects |
+| `0008-reader-mode-skip-ee-routing` | Skip NFCEE AID registration and listen routing in reader mode, which block without a secure element |
+
+At install time `libnfc-nci.mk` also tunes `/etc/libnfc-nci.conf` for a reader-only terminal: passive polling for NFC-A/B/F/V only (`POLLING_TECH_MASK=0x0F`), P2P and host listen disabled, and `NFA_PROPRIETARY_CFG` set to NXP's PN7160 values.
 
 ### Device Tree Overlay
 
-The NFC overlay (`board/nfc-terminal/overlays/nfc-pn7150.dts`) configures:
+The NFC overlay (`board/nfc-terminal/overlays/nfc-pn7160.dts`) configures:
 
 ```dts
-pn7150@28 {
-    compatible = "nxp,pn547";       // Driver compatible string
-    reg = <0x28>;                   // I2C address
-    interrupt-gpios = <&gpio 5 0>;  // GPIO5 for data-ready interrupt
-    enable-gpios = <&gpio 6 0>;     // GPIO6 for chip enable (VEN)
-    interrupts = <5 1>;             // GPIO5, rising edge trigger
+nxpnfc@28 {
+    compatible = "nxp,nxpnfc";          // Driver compatible string
+    reg = <0x28>;                       // I2C address
+    nxp,nxpnfc-irq = <&gpio 5 0>;       // GPIO5 for data-ready interrupt (IRQ)
+    nxp,nxpnfc-ven = <&gpio 6 0>;       // GPIO6 for chip enable (VEN)
+    nxp,nxpnfc-fw-dwnld = <&gpio 7 0>;  // GPIO7 for firmware download request (DWL_REQ)
 };
 ```
 
 GPIO pin functions:
-- **GPIO5 (BCM)**: Interrupt - signals when NFC data is ready to read
+- **GPIO5 (BCM)**: Interrupt (IRQ) - signals when NFC data is ready to read
 - **GPIO6 (BCM)**: Enable (VEN) - powers on/off the NFC chip
+- **GPIO7 (BCM)**: Firmware download request (DWL_REQ) - held low for normal NCI operation
 
 ### Autostart
 
-The `nfcDemoApp poll` command starts automatically at boot via the init script `/etc/init.d/S95nfc`. The script:
-1. Waits for `/dev/pn544` device node (up to 15 seconds)
+BusyBox init starts the NFC application on the display console (`tty1::respawn:/usr/bin/nfc-console` in `/etc/inittab`) and restarts it whenever it exits. The `nfc-console` script:
+1. Waits for the `/dev/nxpnfc` device node (up to 30 seconds per attempt)
 2. Sets appropriate permissions on the device
-3. Launches `nfcDemoApp poll` in background
+3. Runs `nfc-lvgl-app` (image built with `--demo-app`) or `nfcDemoApp poll` (default image) in the foreground
 
-Logs are written to `/var/log/nfc.log`.
+`nfc-lvgl-app` writes its log to `/tmp/nfc-lvgl-app.log` (tmpfs, truncated on every start). If the NFC stack fails to initialize, the app keeps running and shows "NFC not available".
 
 ## Touch Integration (FT6336U)
 
@@ -415,6 +438,31 @@ Each tap on `-`/`+` is now perceived as roughly the same change in brightness.
 The implementation lives in `brightness_step_to_level()` in
 `package/nfc-lvgl-app/src/main.c`.
 
+## Networking
+
+All interfaces are configured for DHCP in `/etc/network/interfaces`:
+
+| Interface | Hardware | Brought up |
+|-----------|----------|------------|
+| `eth0` | Native Ethernet (official IO board) | At boot |
+| `usb0` | LAN9500A USB Ethernet on the PoE backplate (`smsc95xx`) | By udev when the adapter enumerates |
+| `wlan0` | CM4 on-board WiFi (`brcmfmac`) | By udev when the interface appears |
+
+`usb0` and `wlan0` only appear after the network init script has run. They are therefore declared `allow-hotplug`, and the udev rules in `/etc/udev/rules.d/70-usb-ethernet.rules` run `ifup` for them.
+
+### WiFi
+
+WiFi is available on CM4 variants with on-board wireless. Bluetooth stays disabled.
+
+`wpa_supplicant` reads `/data/wpa_supplicant.conf`, so the credentials live on the persistent data partition and survive OTA updates. On first boot the init script `S39wifi-conf` creates this file as a template without a network (regulatory domain `country=DE`). Add a network on the device and reboot:
+
+```bash
+wpa_passphrase "MyNetwork" "MyPassword" | grep -v '#psk=' >> /data/wpa_supplicant.conf
+reboot
+```
+
+The file can also be pre-seeded by mounting the data partition (partition 4) after flashing. Flashing the full image recreates an empty data partition, so the credentials have to be written again afterwards.
+
 ## MQTT Client
 
 The nfc-lvgl-app uses the Eclipse Paho C MQTT library with asynchronous operation and automatic reconnection.
@@ -423,25 +471,33 @@ The nfc-lvgl-app uses the Eclipse Paho C MQTT library with asynchronous operatio
 
 | Parameter | Value |
 |-----------|-------|
-| Broker | mqbase.io |
-| Client ID | nfc-term-<MAC>/<RANDOM> |
+| Broker | mqbase.io (default) |
+| Port | 8883 (default, TLS); any other port connects without TLS |
+| Username / Password | guest / guest (default) |
+| Topic prefix | guest (default) |
+| Client ID | `nfc-term-<MAC>` (random suffix if no MAC address is available) |
 | Protocol | MQTT 5.0 (async) |
 | QoS | 2 |
 | Auto-Reconnect | Enabled (1-60s backoff) |
+
+Broker, port, credentials and topic prefix are stored in `/data/nfc-terminal.conf` (`mqtt_addr`, `mqtt_port`, `mqtt_user`, `mqtt_pswd`, `mqtt_prefix`). Broker and port (entered as `host:port`), username and password can also be changed in the Settings menu.
+
+On port 8883 the client connects with TLS and verifies the broker certificate against the system CA bundle (`/etc/ssl/certs/ca-certificates.crt`).
 
 ### Topics
 
 | Topic | Description | Retained |
 |-------|-------------|----------|
-| `data/<MAC>/nfc` | NFC tag events (tagId, type) | No |
-| `data/<MAC>/state` | Device state (on/off) | Yes |
+| `<prefix>/data/<MAC>/nfc` | NFC tag events (tagId, type); not sent in Simple Check-in mode | No |
+| `<prefix>/data/<MAC>/state` | Device state (on/off) | Yes |
+| `<prefix>/data/<TAGID>` | Check-in state of a tag (in/out); Simple Check-in mode only | Yes |
 
-The `<MAC>` is the device's eth0 MAC address without colons (e.g., `DCDCA284B7C8`).
+`<prefix>` is the topic prefix (default `guest`); with an empty `mqtt_prefix` the topics start at `data/`. The `<MAC>` is the device's eth0 MAC address without colons (e.g., `DCDCA284B7C8`). The `<TAGID>` is the tag ID without colons.
 
 ### Last Will and Testament (LWT)
 
 On connection, the client registers an LWT message:
-- **Topic**: `data/<MAC>/state`
+- **Topic**: `<prefix>/data/<MAC>/state`
 - **Payload**: `{"state":"off"}`
 - **Retained**: Yes
 
@@ -496,26 +552,28 @@ The image uses [RAUC](https://rauc.io/) for robust over-the-air (OTA) updates wi
 │  kernel,   │  rootfs +  │  rootfs +  │  state,    │
 │  DTBs,     │  kernel,   │  kernel,   │  rauc.     │
 │  overlays, │  DTBs,     │  DTBs,     │  status,   │
-│  firmware, │  overlays  │  overlays  │  ota-url.  │
-│  boot.ini, │  (factory  │  (empty    │  conf      │
-│  cmdline   │   image)   │  initially)│            │
+│  firmware, │  overlays  │  overlays  │  app and   │
+│  boot.ini, │  (factory  │  (empty    │  WiFi      │
+│  cmdline   │   image)   │  initially)│  settings  │
 └────────────┴────────────┴────────────┴────────────┘
 ```
 
-- **boot**: Shared boot partition with firmware (`start4.elf`, `fixup4.dat`), boot state (`boot.ini`, `cmdline.txt`), and a copy of the **active** slot's kernel, DTB, and overlays. The boot partition is 64 MB to accommodate the kernel image (~22 MB) plus a temporary copy during RAUC updates.
-- **rootfs_a / rootfs_b**: A/B root filesystem slots. Each slot contains the complete rootfs **plus** the kernel (`/boot/Image`), device tree (`/boot/bcm2711-rpi-cm4.dtb`), and overlays (`/boot/overlays/`). This makes RAUC bundles fully self-contained - a single rootfs update carries the matching kernel. The factory image populates slot A; slot B is left empty for the first OTA update.
-- **data**: Persistent partition mounted at `/data`, stores `rauc.status`, `ota-url.conf`, and survives updates.
+- **boot**: Shared boot partition with firmware (`start4.elf`, `fixup4.dat`), boot state (`boot.ini`, `cmdline.txt`), and a copy of the **active** slot's kernel, DTB, overlays and `config.txt`. The boot partition is 64 MB to accommodate the kernel image (~22 MB) plus a temporary copy during RAUC updates.
+- **rootfs_a / rootfs_b**: A/B root filesystem slots. Each slot contains the complete rootfs **plus** the kernel (`/boot/Image`), device tree (`/boot/bcm2711-rpi-cm4.dtb`), overlays (`/boot/overlays/`) and firmware configuration (`/boot/config.txt`). This makes RAUC bundles fully self-contained - a single rootfs update carries the matching kernel and boot configuration. The factory image populates slot A; slot B is left empty for the first OTA update.
+- **data**: Persistent partition mounted at `/data`, stores `rauc.status`, the application settings (`nfc-terminal.conf`), WiFi credentials (`wpa_supplicant.conf`) and the NFC stack's state, and survives updates.
 
 ### How A/B Updates Work
 
 1. The RPi CM4 firmware reads `cmdline.txt` from the boot partition at power-on - this selects which rootfs partition to mount via the `root=` parameter.
 2. RAUC detects the currently booted slot by reading `rauc.slot=A|B` from `/proc/cmdline`.
 3. When an update bundle is installed, RAUC writes the new rootfs image to the **inactive** slot.
-4. RAUC calls the custom boot handler (`rauc-boot-handler`) to set the new slot as primary - this rewrites `cmdline.txt` to point to the new partition **and** syncs the kernel (`Image`), device tree (`bcm2711-rpi-cm4.dtb`), and overlays from the new slot's `/boot/` directory to the shared boot partition.
-5. On reboot, the firmware boots into the updated slot with the matching kernel and device trees.
+4. RAUC calls the custom boot handler (`rauc-boot-handler`) to set the new slot as primary - this rewrites `cmdline.txt` to point to the new partition **and** syncs the kernel (`Image`), device tree (`bcm2711-rpi-cm4.dtb`), overlays and `config.txt` from the new slot's `/boot/` directory to the shared boot partition.
+5. On reboot, the firmware boots into the updated slot with the matching kernel, device trees and boot configuration.
 6. An init script (`S99rauc`) calls `rauc status mark-good` after a successful boot, confirming the update.
 
 Since the RPi CM4 uses the Raspberry Pi firmware bootloader (not U-Boot or Barebox), a custom bootloader backend script manages slot selection by rewriting `cmdline.txt` and tracking state in `boot.ini` on the FAT boot partition.
+
+> **Note**: `config.txt` on the boot partition is replaced on every slot switch, so manual edits on the device are lost with the next update. Make permanent changes in `board/nfc-terminal/config.txt`. The sync is done by the boot handler of the running system, so an update installed from an image whose handler does not sync `config.txt` yet leaves the old file in place.
 
 ### System Configuration
 
@@ -793,7 +851,7 @@ reboot
 #### Checking available space
 
 ```bash
-# Check rootfs usage (must fit in 64MB)
+# Check rootfs usage (must fit in 96MB)
 df -h /
 
 # Check data partition
@@ -825,10 +883,14 @@ Edit `board/nfc-terminal/config.txt` for Raspberry Pi boot parameters.
 
 ```bash
 # Check kernel messages
-dmesg | grep -E "(st7703|dsi|panel|vc4)"
+dmesg | grep -E "(st7703|dsi|panel|vc4|lm3630a)"
 
 # Verify overlays in device tree
 ls /proc/device-tree/soc/dsi@*/
+
+# Check the backlight (the display stays dark if the LM3630A is not found)
+ls /sys/class/backlight/    # Should show backlight-panel
+i2cdetect -y 0              # Should show 36 or UU
 ```
 
 ### Touch not responding
@@ -858,26 +920,32 @@ i2cdetect -y 1
 
 ```bash
 # Check if kernel module loaded
-lsmod | grep pn5xx
+lsmod | grep nxpnfc
 
 # Verify device node exists
-ls -la /dev/pn544
+ls -la /dev/nxpnfc
 
 # Check kernel messages for NFC driver
-dmesg | grep -i "pn54x\|nfc"
+dmesg | grep -i nfc
 
-# View autostart log
-cat /var/log/nfc.log
+# View application log (nfc-lvgl-app)
+cat /tmp/nfc-lvgl-app.log
 
-# Verify NFC chip on I2C bus (should show 28)
+# Verify NFC chip on I2C bus (should show 28 or UU)
 i2cdetect -y 1
 
-# Manually test NFC polling
-/etc/init.d/S95nfc stop
-nfcDemoApp poll
+# Check GPIO status (IRQ, VEN, DWL_REQ)
+mount -t debugfs none /sys/kernel/debug 2>/dev/null
+grep nfc_gpio /sys/kernel/debug/gpio
 
-# Check GPIO status in sysfs
-cat /sys/kernel/debug/gpio | grep -E "gpio-5|gpio-6"
+# Enable NCI traces in the application output (NFC init is slow once after the file changes)
+sed -i 's/^\(NXPLOG_NCI[XR]_LOGLEVEL\)=.*/\1=0x03/' /etc/libnfc-nxp.conf
+
+# Manually test NFC polling (first stop the application that init respawns on tty1)
+sed -i 's|^tty1::respawn|#tty1::respawn|' /etc/inittab && kill -HUP 1
+killall nfc-lvgl-app nfcDemoApp 2>/dev/null
+nfcDemoApp poll
+# Afterwards remove the '#' from /etc/inittab again and reboot
 ```
 
 ## References
@@ -887,7 +955,8 @@ cat /sys/kernel/debug/gpio | grep -E "gpio-5|gpio-6"
 - [RAUC Buildroot Integration](https://rauc.readthedocs.io/en/latest/integration.html#buildroot)
 - [Carrier Board](https://github.com/dotstartech/wall-panel)
 - [ST7703 Display Driver](https://github.com/dotstartech/st7703-gx040hd-driver)
-- [libnfc-nci Fork](https://github.com/dotstartech/linux_libnfc-nci)
-- [NXP PN7150 Linux Integration (AN11697)](docs/AN11697.pdf)
+- [libnfc-nci (NXP)](https://github.com/NXPNFCLinux/linux_libnfc-nci)
+- [nxpnfc Kernel Driver (NXP)](https://github.com/NXPNFCLinux/nxpnfc)
+- [NXP PN7160 Linux Porting Guide (AN13287)](docs/AN13287.pdf)
 - [Raspberry Pi Device Trees](https://www.raspberrypi.com/documentation/computers/configuration.html#device-trees-overlays-and-parameters)
 - [CM4 Datasheet](https://datasheets.raspberrypi.com/cm4/cm4-datasheet.pdf)

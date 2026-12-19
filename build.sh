@@ -150,7 +150,7 @@ case "${1:-build}" in
         make linux-rebuild
         # OOT modules embed kernel symbol CRCs; a config change invalidates them
         # ("disagrees about version of symbol") but Buildroot won't rebuild them.
-        make st7703-gx040hd-dirclean nxpnfc-dirclean pn5xx-i2c-dirclean
+        make st7703-gx040hd-dirclean nxpnfc-dirclean
         make
         ;;
 

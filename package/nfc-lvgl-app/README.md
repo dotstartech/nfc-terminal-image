@@ -19,7 +19,7 @@ A touch-screen NFC terminal application built with LVGL v9.2.2. Both the product
 The production build targets the Raspberry Pi CM4 with:
 - Linux framebuffer (`/dev/fb0`)
 - Touch input via evdev (`/dev/input/event4`)
-- NFC via linux_nfc_api (PN7150 over I2C)
+- NFC via linux_nfc_api (PN7160 over I2C)
 - MQTT via Paho Async Client
 
 Build is handled by Buildroot — see the main project README.
@@ -112,7 +112,7 @@ Press **Ctrl+C** or close the window to exit.
 │            ──► /dev/fb0    (production)              │
 │                                                     │
 │   NFC     ──► linux_libnfc-nci                      │
-│               ├── I2C TML (/dev/pn5xx) (production) │
+│               ├── I2C TML (/dev/nxpnfc) (production)│
 │               └── LPCUSBSIO TML (/dev/hidrawN)      │
 │                   (desktop, via USB dongle)          │
 │                                                     │
@@ -149,7 +149,7 @@ The `DESKTOP_BUILD` define switches display and input backends. NFC and MQTT are
 |-----------------|----------------------|------------------------------|
 | Display         | Framebuffer          | SDL2 Window                  |
 | Input           | evdev touch          | SDL2 mouse                   |
-| NFC hardware    | PN7150 (I2C)         | PN7150 via USB dongle (HID)  |
+| NFC hardware    | PN7160 (I2C)         | PN7150 via USB dongle (HID)  |
 | NFC library     | linux_nfc_api        | linux_nfc_api                |
 | MQTT            | Paho Async           | Paho Async                   |
 

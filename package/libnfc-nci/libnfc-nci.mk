@@ -23,8 +23,8 @@ LIBNFC_NCI_CONF_ENV = \
 	CFLAGS="$(TARGET_CFLAGS) -fcommon -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=return-mismatch -Wno-error=return-type" \
 	CXXFLAGS="$(TARGET_CXXFLAGS) -fcommon -include cstdint"
 
-# Use kernel driver mode - /dev/pn544 interface created by pn5xx-i2c kernel module
-# Do NOT use --enable-alt (that's for userspace GPIO which doesn't work on CM4)
+# Kernel driver transport (/dev/nxpnfc from the nxpnfc module) is the upstream
+# default; the ALT transport uses userspace GPIO which doesn't work on CM4.
 LIBNFC_NCI_CONF_OPTS =
 
 define LIBNFC_NCI_RUN_BOOTSTRAP
