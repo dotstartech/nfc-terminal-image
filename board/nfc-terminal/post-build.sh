@@ -349,7 +349,7 @@ chmod 755 ${TARGET_DIR}/etc/init.d/S99zz-reboot-guard
 
 # Copy boot splash logo to target
 mkdir -p ${TARGET_DIR}/usr/share/images
-cp ${BOARD_DIR}/logo-mid.png ${TARGET_DIR}/usr/share/images/splash.png
+cp ${BOARD_DIR}/logo.png ${TARGET_DIR}/usr/share/images/splash.png
 
 # Create early splash screen init script - runs as early as possible
 # S11splash runs right after S10udev (which creates /dev/fb0)

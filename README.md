@@ -53,7 +53,7 @@ nfc-terminal-image/
 │   ├── cmdline.txt            # Kernel command line
 │   ├── genimage.cfg           # Disk image layout (A/B partitions)
 │   ├── linux.config.fragment  # Kernel config additions
-│   ├── logo-mid.png           # Boot splash image
+│   ├── logo.png           # Boot splash image
 │   ├── nfc-diag.sh            # NFC diagnostics script
 │   ├── overlays/              # Device tree overlays
 │   │   └── nfc-pn7160.dts     # NFC PN7160 overlay
