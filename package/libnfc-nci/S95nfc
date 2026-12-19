@@ -1,13 +1,13 @@
 #!/bin/sh
 #
 # Start NFC demo app in poll mode
-# GPIO control is handled by pn5xx-i2c kernel driver
+# GPIO control is handled by nxpnfc kernel driver
 #
 
 DAEMON="nfcDemoApp"
 PIDFILE="/var/run/$DAEMON.pid"
 LOGFILE="/var/log/nfc.log"
-NFC_DEV="/dev/pn544"
+NFC_DEV="/dev/nxpnfc"
 
 wait_for_device() {
 	# Wait for the kernel driver to create the device node

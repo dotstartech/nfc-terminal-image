@@ -3,7 +3,7 @@
 # NFC Console - runs nfc-lvgl-app on the display (tty1)
 #
 
-NFC_DEV="/dev/pn544"
+NFC_DEV="/dev/nxpnfc"
 
 # Wait for NFC device to appear (max 30 seconds per attempt, with retry)
 while :; do
@@ -19,7 +19,7 @@ while :; do
     fi
 
     echo "ERROR: NFC device $NFC_DEV not found!"
-    echo "Check: lsmod | grep pn5xx"
+    echo "Check: lsmod | grep nxpnfc"
     echo "       dmesg | grep -i nfc"
     echo ""
     echo "Press Enter to retry, or press Ctrl+C to abort..."
