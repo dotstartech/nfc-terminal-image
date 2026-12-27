@@ -3,28 +3,20 @@
 # NFC Console - runs nfc-lvgl-app on the display (tty1)
 #
 
-NFC_DEV="/dev/pn544"
+NFC_DEV="/dev/nxpnfc"
 
-# Wait for NFC device to appear (max 30 seconds per attempt, with retry)
-while :; do
-    echo "Waiting for NFC hardware..."
-    count=0
-    while [ ! -c "$NFC_DEV" ] && [ $count -lt 60 ]; do
-        sleep 0.5
-        count=$((count + 1))
-    done
-
-    if [ -c "$NFC_DEV" ]; then
-        break
-    fi
-
-    echo "ERROR: NFC device $NFC_DEV not found!"
-    echo "Check: lsmod | grep pn5xx"
-    echo "       dmesg | grep -i nfc"
-    echo ""
-    echo "Press Enter to retry, or press Ctrl+C to abort..."
-    read dummy
+# Wait for NFC device to appear (max 30 seconds)
+echo "Waiting for NFC hardware..."
+count=0
+while [ ! -c "$NFC_DEV" ] && [ $count -lt 60 ]; do
+    sleep 0.5
+    count=$((count + 1))
 done
+
+# Without the device the app runs without NFC, keeping the UI and OTA available
+if [ ! -c "$NFC_DEV" ]; then
+    logger -s -t nfc-console "NFC device $NFC_DEV not found, starting without NFC"
+fi
 
 # Clear the screen
 clear

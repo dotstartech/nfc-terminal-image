@@ -18,7 +18,7 @@ cp "${BINARIES_DIR}/rpi-firmware/start4.elf" "${BINARIES_DIR}/"
 
 # Copy overlays directory to root level
 # Only include rpi-firmware overlays actually referenced in config.txt
-# Custom overlays (nfc-pn7150, st7703-gx040hd, ft6336u-gx040hd) are installed
+# Custom overlays (nfc-pn7160, st7703-gx040hd[-i2c], ft6336u-gx040hd) are installed
 # directly by their package .mk files into ${BINARIES_DIR}/overlays/
 
 # rpi-firmware overlays needed by config.txt dtoverlay= lines:

@@ -8,21 +8,21 @@ echo "=== NFC Diagnostic ==="
 echo ""
 
 echo "1. Kernel Module Status:"
-if lsmod | grep -q pn5xx; then
-    echo "   pn5xx_i2c module: LOADED"
-    lsmod | grep pn5xx
+if lsmod | grep -q nxpnfc; then
+    echo "   nxpnfc_i2c module: LOADED"
+    lsmod | grep nxpnfc
 else
-    echo "   pn5xx_i2c module: NOT LOADED"
-    echo "   Try: modprobe pn5xx_i2c"
+    echo "   nxpnfc_i2c module: NOT LOADED"
+    echo "   Try: modprobe nxpnfc_i2c"
 fi
 echo ""
 
 echo "2. Device Node:"
-if [ -c /dev/pn544 ]; then
-    echo "   /dev/pn544: EXISTS"
-    ls -la /dev/pn544
+if [ -c /dev/nxpnfc ]; then
+    echo "   /dev/nxpnfc: EXISTS"
+    ls -la /dev/nxpnfc
 else
-    echo "   /dev/pn544: NOT FOUND"
+    echo "   /dev/nxpnfc: NOT FOUND"
 fi
 echo ""
 
@@ -36,43 +36,44 @@ echo ""
 
 echo "4. GPIO Pin Status (controlled by kernel driver):"
 if command -v gpioinfo >/dev/null 2>&1; then
-    gpioinfo 2>/dev/null | grep -E "line\s+(5|6):" || echo "   GPIO 5/6 should be claimed by pn5xx driver"
+    gpioinfo 2>/dev/null | grep -E "line\s+(5|6|7):" || echo "   GPIO 5/6/7 should be claimed by nxpnfc driver"
 else
     echo "   gpioinfo not found"
 fi
 echo ""
 
 echo "5. Kernel Messages (NFC driver):"
-dmesg | grep -i "pn54x\|nfc_int\|nfc_ven" | tail -10
+dmesg | grep -i "nfc\|i2c_read\|i2c_write" | tail -10
 echo ""
 
-echo "6. NFC Service Status:"
-if [ -f /var/run/nfcDemoApp.pid ]; then
-    PID=$(cat /var/run/nfcDemoApp.pid)
-    if kill -0 "$PID" 2>/dev/null; then
-        echo "   nfcDemoApp: RUNNING (PID $PID)"
-    else
-        echo "   nfcDemoApp: NOT RUNNING (stale PID file)"
-    fi
+echo "6. NFC Application Status (started by nfc-console on tty1):"
+APP=nfcDemoApp
+[ -x /usr/bin/nfc-lvgl-app ] && APP=nfc-lvgl-app
+PID=$(pidof "$APP")
+if [ -n "$PID" ]; then
+    echo "   $APP: RUNNING (PID $PID)"
 else
-    echo "   nfcDemoApp: NOT RUNNING"
+    echo "   $APP: NOT RUNNING"
 fi
 echo ""
 
 echo "7. NFC Log (last 10 lines):"
-if [ -f /var/log/nfc.log ]; then
-    tail -10 /var/log/nfc.log
+if [ -f /tmp/nfc-lvgl-app.log ]; then
+    tail -10 /tmp/nfc-lvgl-app.log
 else
-    echo "   /var/log/nfc.log not found"
+    echo "   /tmp/nfc-lvgl-app.log not found (only nfc-lvgl-app writes a log)"
 fi
 echo ""
 
 echo "8. libnfc-nci Config:"
-if [ -f /etc/libnfc-nci.conf ]; then
-    grep -E "NXP_NFC_DEV_NODE|HOST_LISTEN" /etc/libnfc-nci.conf 2>/dev/null || cat /etc/libnfc-nci.conf
-else
-    echo "   /etc/libnfc-nci.conf not found"
-fi
+for conf in /etc/libnfc-nxp.conf /etc/libnfc-nci.conf; do
+    if [ -f "$conf" ]; then
+        echo "   $conf:"
+        grep -E "^(NXP_TRANSPORT|NXP_NFC_DEV_NODE|POLLING_TECH_MASK|HOST_LISTEN_TECH_MASK|NFA_PROPRIETARY_CFG)=" "$conf"
+    else
+        echo "   $conf not found"
+    fi
+done
 echo ""
 
 echo "=== End of Diagnostic ==="
