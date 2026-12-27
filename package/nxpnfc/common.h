@@ -167,6 +167,10 @@ struct nfc_dev {
 	struct device *nfc_device;
 	struct cdev c_dev;
 	dev_t devno;
+	/* frees nfc_dev once the driver and all open files have dropped it */
+	struct kobject kobj;
+	/* the hardware is gone, all file operations fail */
+	bool removed;
 	/* Interface flag */
 	uint8_t interface;
 	/* nfc state flags */
@@ -191,6 +195,8 @@ struct nfc_dev {
 	int (*nfc_enable_intr)(struct nfc_dev *dev);
 	int (*nfc_disable_intr)(struct nfc_dev *dev);
 };
+
+extern const struct kobj_type nfc_dev_ktype;
 
 int nfc_dev_open(struct inode *inode, struct file *filp);
 int nfc_dev_close(struct inode *inode, struct file *filp);

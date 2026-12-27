@@ -57,31 +57,53 @@ slot_to_root() {
     esac
 }
 
-write_cmdline() {
-    local root
-    root=$(slot_to_root "$1") || exit 1
-    echo "root=${root} ${CMDLINE_OPTS} rauc.slot=$1" > "$CMDLINE"
+discard_staged_boot_files() {
+    rm -rf "${BOOT_MOUNT}/Image.tmp" "${BOOT_MOUNT}/bcm2711-rpi-cm4.dtb.tmp" \
+        "${BOOT_MOUNT}/overlays.tmp" "${BOOT_MOUNT}/config.txt.tmp"
+}
 
-    # Sync kernel, DTB, overlays and config.txt from new active rootfs to
-    # boot partition so firmware config always matches the new slot
+# Copy kernel, DTB, overlays and config.txt from the rootfs of slot $1 to
+# temporary names, so that a failed copy leaves the live boot files intact
+stage_boot_files() {
+    local root rc=0
     local tmp_mount="/tmp/rauc-slot-mount"
+    root=$(slot_to_root "$1") || return 1
+
+    discard_staged_boot_files
     mkdir -p "$tmp_mount"
     if mount -o ro "$root" "$tmp_mount" 2>/dev/null; then
         if [ -f "$tmp_mount/boot/Image" ]; then
-            cp "$tmp_mount/boot/Image" "${BOOT_MOUNT}/Image.tmp"
-            mv "${BOOT_MOUNT}/Image.tmp" "${BOOT_MOUNT}/Image"
-            cp "$tmp_mount/boot/bcm2711-rpi-cm4.dtb" "${BOOT_MOUNT}/bcm2711-rpi-cm4.dtb"
-            rm -rf "${BOOT_MOUNT}/overlays"
-            cp -r "$tmp_mount/boot/overlays" "${BOOT_MOUNT}/overlays"
+            cp "$tmp_mount/boot/Image" "${BOOT_MOUNT}/Image.tmp" &&
+                cp "$tmp_mount/boot/bcm2711-rpi-cm4.dtb" "${BOOT_MOUNT}/bcm2711-rpi-cm4.dtb.tmp" &&
+                cp -r "$tmp_mount/boot/overlays" "${BOOT_MOUNT}/overlays.tmp" || rc=1
         fi
-        if [ -f "$tmp_mount/boot/config.txt" ]; then
-            cp "$tmp_mount/boot/config.txt" "${BOOT_MOUNT}/config.txt.tmp"
-            mv "${BOOT_MOUNT}/config.txt.tmp" "${BOOT_MOUNT}/config.txt"
+        if [ "$rc" = 0 ] && [ -f "$tmp_mount/boot/config.txt" ]; then
+            cp "$tmp_mount/boot/config.txt" "${BOOT_MOUNT}/config.txt.tmp" || rc=1
         fi
         umount "$tmp_mount"
     fi
     rmdir "$tmp_mount" 2>/dev/null || true
+    sync
+    [ "$rc" = 0 ] || discard_staged_boot_files
+    return $rc
+}
 
+activate_staged_boot_files() {
+    if [ -f "${BOOT_MOUNT}/Image.tmp" ]; then
+        mv "${BOOT_MOUNT}/Image.tmp" "${BOOT_MOUNT}/Image" &&
+            mv "${BOOT_MOUNT}/bcm2711-rpi-cm4.dtb.tmp" "${BOOT_MOUNT}/bcm2711-rpi-cm4.dtb" &&
+            rm -rf "${BOOT_MOUNT}/overlays" &&
+            mv "${BOOT_MOUNT}/overlays.tmp" "${BOOT_MOUNT}/overlays" || return 1
+    fi
+    if [ -f "${BOOT_MOUNT}/config.txt.tmp" ]; then
+        mv "${BOOT_MOUNT}/config.txt.tmp" "${BOOT_MOUNT}/config.txt" || return 1
+    fi
+}
+
+write_cmdline() {
+    local root
+    root=$(slot_to_root "$1") || exit 1
+    echo "root=${root} ${CMDLINE_OPTS} rauc.slot=$1" > "$CMDLINE"
     sync
 }
 
@@ -99,6 +121,12 @@ case "$1" in
         esac
         ensure_mounted
         read_state
+        # Switch the slot only once its boot files are in place
+        if ! stage_boot_files "$2" || ! activate_staged_boot_files; then
+            discard_staged_boot_files
+            echo "Failed to copy boot files of slot $2; slot selection unchanged" >&2
+            exit 1
+        fi
         PRIMARY="$2"
         write_state
         write_cmdline "$2"

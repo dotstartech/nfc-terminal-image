@@ -288,6 +288,13 @@ The I2C part of NXP's [nxpnfc](https://github.com/NXPNFCLinux/nxpnfc) driver is 
 | `int nfc_i2c_dev_remove(...)` | `void nfc_i2c_dev_remove(...)` | Return type changed to void in 6.1+ |
 | `class_create(THIS_MODULE, classname)` | `class_create(classname)` | Module parameter removed in 6.4+ |
 
+The vendored copy also fixes robustness issues of the upstream code:
+
+- `poll()`/`select()` report the device readable only while the chip signals data on its IRQ line, so the 2 s read timeout of libnfc-nci takes effect and its reader thread no longer blocks in `read()` indefinitely
+- `NFC_POWER_OFF` wakes up a blocked `read()`, which then returns an error instead of waiting for an interrupt that cannot come
+- A failed probe releases all GPIOs and the IRQ, an unusable firmware download GPIO aborts the probe, and the device node is created only once the driver is fully set up
+- Unbinding the driver while `/dev/nxpnfc` is open powers the chip down and makes all further I/O on the open file fail with `ENODEV`; the driver data is freed when the file is closed
+
 The driver creates `/dev/nxpnfc`, the default device node of libnfc-nci NCI2.0, so no device node override is needed.
 
 ### libnfc-nci (NCI 2.0)
@@ -328,11 +335,11 @@ GPIO pin functions:
 ### Autostart
 
 BusyBox init starts the NFC application on the display console (`tty1::respawn:/usr/bin/nfc-console` in `/etc/inittab`) and restarts it whenever it exits. The `nfc-console` script:
-1. Waits for the `/dev/nxpnfc` device node (up to 30 seconds per attempt)
+1. Waits for the `/dev/nxpnfc` device node (up to 30 seconds)
 2. Sets appropriate permissions on the device
 3. Runs `nfc-lvgl-app` (image built with `--demo-app`) or `nfcDemoApp poll` (default image) in the foreground
 
-`nfc-lvgl-app` writes its log to `/tmp/nfc-lvgl-app.log` (tmpfs, truncated on every start). If the NFC stack fails to initialize, the app keeps running and shows "NFC not available".
+`nfc-lvgl-app` writes its log to `/tmp/nfc-lvgl-app.log` (tmpfs, truncated on every start). It is started even if the device node does not appear: if the node is missing or the NFC stack fails to initialize, the app keeps running and shows "NFC not available", so the UI and OTA updates stay available.
 
 ## Touch Integration (FT6336U)
 
@@ -567,13 +574,13 @@ The image uses [RAUC](https://rauc.io/) for robust over-the-air (OTA) updates wi
 1. The RPi CM4 firmware reads `cmdline.txt` from the boot partition at power-on - this selects which rootfs partition to mount via the `root=` parameter.
 2. RAUC detects the currently booted slot by reading `rauc.slot=A|B` from `/proc/cmdline`.
 3. When an update bundle is installed, RAUC writes the new rootfs image to the **inactive** slot.
-4. RAUC calls the custom boot handler (`rauc-boot-handler`) to set the new slot as primary - this rewrites `cmdline.txt` to point to the new partition **and** syncs the kernel (`Image`), device tree (`bcm2711-rpi-cm4.dtb`), overlays and `config.txt` from the new slot's `/boot/` directory to the shared boot partition.
+4. RAUC calls the custom boot handler (`rauc-boot-handler`) to set the new slot as primary - this rewrites `cmdline.txt` to point to the new partition **and** syncs the kernel (`Image`), device tree (`bcm2711-rpi-cm4.dtb`), overlays and `config.txt` from the new slot's `/boot/` directory to the shared boot partition. The files are copied first; if a copy fails, the slot is not switched, the update is reported as failed and the current slot stays active.
 5. On reboot, the firmware boots into the updated slot with the matching kernel, device trees and boot configuration.
 6. An init script (`S99rauc`) calls `rauc status mark-good` after a successful boot, confirming the update.
 
 Since the RPi CM4 uses the Raspberry Pi firmware bootloader (not U-Boot or Barebox), a custom bootloader backend script manages slot selection by rewriting `cmdline.txt` and tracking state in `boot.ini` on the FAT boot partition.
 
-> **Note**: `config.txt` on the boot partition is replaced on every slot switch, so manual edits on the device are lost with the next update. Make permanent changes in `board/nfc-terminal/config.txt`. The sync is done by the boot handler of the running system, so an update installed from an image whose handler does not sync `config.txt` yet leaves the old file in place.
+> **Note**: `config.txt` on the boot partition is replaced on every slot switch, so manual edits on the device are lost with the next update. Make permanent changes in `board/nfc-terminal/config.txt`. The sync is done by the boot handler of the running system. Images from before the PN7160 migration do not sync `config.txt` and target different hardware, so updating them to this image over the air is not supported.
 
 ### System Configuration
 

@@ -40,6 +40,7 @@
 #include <linux/delay.h>
 #include <linux/uaccess.h>
 #include <linux/gpio.h>
+#include <linux/poll.h>
 
 #include "common.h"
 
@@ -78,7 +79,7 @@ int i2c_enable_irq(struct nfc_dev *dev)
 	unsigned long flags;
 
 	spin_lock_irqsave(&dev->i2c_dev.irq_enabled_lock, flags);
-	if (!dev->i2c_dev.irq_enabled) {
+	if (!dev->i2c_dev.irq_enabled && !dev->removed) {
 		dev->i2c_dev.irq_enabled = true;
 		enable_irq(dev->i2c_dev.client->irq);
 	}
@@ -118,10 +119,7 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 	if (!gpio_get_value(nfc_gpio->irq)) {
 		while (1) {
 			ret = 0;
-			if (!i2c_dev->irq_enabled) {
-				i2c_dev->irq_enabled = true;
-				enable_irq(i2c_dev->client->irq);
-			}
+			i2c_enable_irq(nfc_dev);
 			if (!gpio_get_value(nfc_gpio->irq)) {
 				if (timeout) {
 					ret = wait_event_interruptible_timeout(
@@ -147,6 +145,10 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 			}
 			i2c_disable_irq(nfc_dev);
 
+			if (READ_ONCE(nfc_dev->removed)) {
+				ret = -ENODEV;
+				goto err;
+			}
 			if (gpio_get_value(nfc_gpio->irq))
 				break;
 			if (!gpio_get_value(nfc_gpio->ven)) {
@@ -226,7 +228,10 @@ ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf, size_t count,
 		return -EAGAIN;
 	}
 	mutex_lock(&nfc_dev->read_mutex);
-	ret = i2c_read(nfc_dev, nfc_dev->read_kbuf, count, 0);
+	if (READ_ONCE(nfc_dev->removed))
+		ret = -ENODEV;
+	else
+		ret = i2c_read(nfc_dev, nfc_dev->read_kbuf, count, 0);
 	if (ret > 0) {
 		if (copy_to_user(buf, nfc_dev->read_kbuf, ret)) {
 			pr_warn("%s: failed to copy to user space\n", __func__);
@@ -247,6 +252,10 @@ ssize_t nfc_i2c_dev_write(struct file *filp, const char __user *buf,
 		count = MAX_DL_BUFFER_SIZE;
 
 	mutex_lock(&nfc_dev->write_mutex);
+	if (READ_ONCE(nfc_dev->removed)) {
+		mutex_unlock(&nfc_dev->write_mutex);
+		return -ENODEV;
+	}
 	if (copy_from_user(nfc_dev->write_kbuf, buf, count)) {
 		pr_err("%s: failed to copy from user space\n", __func__);
 		mutex_unlock(&nfc_dev->write_mutex);
@@ -257,11 +266,31 @@ ssize_t nfc_i2c_dev_write(struct file *filp, const char __user *buf,
 	return ret;
 }
 
+/* lets select() with a timeout precede read(), which blocks until the chip has data */
+static __poll_t nfc_i2c_dev_poll(struct file *filp, poll_table *wait)
+{
+	struct nfc_dev *nfc_dev = filp->private_data;
+	__poll_t mask = EPOLLOUT | EPOLLWRNORM;
+
+	poll_wait(filp, &nfc_dev->read_wq, wait);
+
+	if (READ_ONCE(nfc_dev->removed))
+		return EPOLLERR | EPOLLHUP;
+	if (gpio_get_value(nfc_dev->configs.gpio.irq))
+		mask |= EPOLLIN | EPOLLRDNORM;
+	else
+		/* the interrupt wakes up read_wq when data arrives */
+		i2c_enable_irq(nfc_dev);
+
+	return mask;
+}
+
 static const struct file_operations nfc_i2c_dev_fops = {
 	.owner = THIS_MODULE,
 	.llseek = noop_llseek,
 	.read = nfc_i2c_dev_read,
 	.write = nfc_i2c_dev_write,
+	.poll = nfc_i2c_dev_poll,
 	.open = nfc_dev_open,
 	.release = nfc_dev_close,
 	.unlocked_ioctl = nfc_dev_ioctl,
@@ -293,59 +322,59 @@ int nfc_i2c_dev_probe(struct i2c_client *client)
 		ret = -ENOMEM;
 		goto err;
 	}
-	nfc_dev->read_kbuf = kzalloc(MAX_NCI_BUFFER_SIZE, GFP_DMA | GFP_KERNEL);
-	if (!nfc_dev->read_kbuf) {
-		ret = -ENOMEM;
-		goto err_free_nfc_dev;
-	}
-	nfc_dev->write_kbuf = kzalloc(MAX_DL_BUFFER_SIZE, GFP_DMA | GFP_KERNEL);
-	if (!nfc_dev->write_kbuf) {
-		ret = -ENOMEM;
-		goto err_free_read_kbuf;
-	}
-	nfc_dev->interface = PLATFORM_IF_I2C;
-	nfc_dev->nfc_state = NFC_STATE_NCI;
-	nfc_dev->i2c_dev.client = client;
 	i2c_dev = &nfc_dev->i2c_dev;
-	nfc_dev->nfc_read = i2c_read;
-	nfc_dev->nfc_write = i2c_write;
-	nfc_dev->nfc_enable_intr = i2c_enable_irq;
-	nfc_dev->nfc_disable_intr = i2c_disable_irq;
-	ret = configure_gpio(nfc_gpio->ven, GPIO_OUTPUT);
-	if (ret) {
-		pr_err("%s: unable to request nfc reset gpio [%d]\n", __func__,
-		       nfc_gpio->ven);
-		goto err_free_write_kbuf;
-	}
-	ret = configure_gpio(nfc_gpio->irq, GPIO_IRQ);
-	if (ret <= 0) {
-		pr_err("%s: unable to request nfc irq gpio [%d]\n", __func__,
-		       nfc_gpio->irq);
-		goto err_free_gpio;
-	}
-	client->irq = ret;
-	ret = configure_gpio(nfc_gpio->dwl_req, GPIO_OUTPUT);
-	if (ret) {
-		pr_err("%s: unable to request nfc firm downl gpio [%d]\n",
-		       __func__, nfc_gpio->dwl_req);
-	}
-
-	/* copy the retrieved gpio details from DT */
-	memcpy(&nfc_dev->configs, &nfc_configs,
-	       sizeof(struct platform_configs));
-
 	/* init mutex and queues */
 	init_waitqueue_head(&nfc_dev->read_wq);
 	mutex_init(&nfc_dev->read_mutex);
 	mutex_init(&nfc_dev->write_mutex);
 	mutex_init(&nfc_dev->dev_ref_mutex);
 	spin_lock_init(&i2c_dev->irq_enabled_lock);
-	ret = nfc_misc_register(nfc_dev, &nfc_i2c_dev_fops, DEV_COUNT,
-				NFC_CHAR_DEV_NAME, CLASS_NAME);
-	if (ret) {
-		pr_err("%s: nfc_misc_register failed\n", __func__);
-		goto err_mutex_destroy;
+	/* from here on the last kobject_put() frees nfc_dev and its buffers */
+	kobject_init(&nfc_dev->kobj, &nfc_dev_ktype);
+	nfc_dev->read_kbuf = kzalloc(MAX_NCI_BUFFER_SIZE, GFP_DMA | GFP_KERNEL);
+	if (!nfc_dev->read_kbuf) {
+		ret = -ENOMEM;
+		goto err_put_nfc_dev;
 	}
+	nfc_dev->write_kbuf = kzalloc(MAX_DL_BUFFER_SIZE, GFP_DMA | GFP_KERNEL);
+	if (!nfc_dev->write_kbuf) {
+		ret = -ENOMEM;
+		goto err_put_nfc_dev;
+	}
+	nfc_dev->interface = PLATFORM_IF_I2C;
+	nfc_dev->nfc_state = NFC_STATE_NCI;
+	nfc_dev->i2c_dev.client = client;
+	nfc_dev->nfc_read = i2c_read;
+	nfc_dev->nfc_write = i2c_write;
+	nfc_dev->nfc_enable_intr = i2c_enable_irq;
+	nfc_dev->nfc_disable_intr = i2c_disable_irq;
+	/* copy the retrieved gpio details from DT */
+	memcpy(&nfc_dev->configs, &nfc_configs,
+	       sizeof(struct platform_configs));
+
+	ret = configure_gpio(nfc_gpio->ven, GPIO_OUTPUT);
+	if (ret) {
+		pr_err("%s: unable to request nfc reset gpio [%d]\n", __func__,
+		       nfc_gpio->ven);
+		goto err_put_nfc_dev;
+	}
+	ret = configure_gpio(nfc_gpio->irq, GPIO_IRQ);
+	if (ret < 0) {
+		pr_err("%s: unable to request nfc irq gpio [%d]\n", __func__,
+		       nfc_gpio->irq);
+		goto err_free_ven_gpio;
+	}
+	client->irq = ret;
+	/* the firmware download gpio is optional, but must work if described */
+	if (gpio_is_valid(nfc_gpio->dwl_req)) {
+		ret = configure_gpio(nfc_gpio->dwl_req, GPIO_OUTPUT);
+		if (ret) {
+			pr_err("%s: unable to request nfc firm downl gpio [%d]\n",
+			       __func__, nfc_gpio->dwl_req);
+			goto err_free_irq_gpio;
+		}
+	}
+
 	/* interrupt initializations */
 	pr_info("%s: requesting IRQ %d\n", __func__, client->irq);
 	i2c_dev->irq_enabled = true;
@@ -353,7 +382,7 @@ int nfc_i2c_dev_probe(struct i2c_client *client)
 			  client->name, nfc_dev);
 	if (ret) {
 		pr_err("%s: request_irq failed\n", __func__);
-		goto err_nfc_misc_unregister;
+		goto err_free_dwl_req_gpio;
 	}
 	i2c_disable_irq(nfc_dev);
 	gpio_set_ven(nfc_dev, 1);
@@ -363,22 +392,29 @@ int nfc_i2c_dev_probe(struct i2c_client *client)
 	i2c_set_clientdata(client, nfc_dev);
 	i2c_dev->irq_wake_up = false;
 
+	/* create the device node last: it can be opened as soon as it exists */
+	ret = nfc_misc_register(nfc_dev, &nfc_i2c_dev_fops, DEV_COUNT,
+				NFC_CHAR_DEV_NAME, CLASS_NAME);
+	if (ret) {
+		pr_err("%s: nfc_misc_register failed\n", __func__);
+		goto err_free_irq;
+	}
+
 	pr_info("%s: probing nfc i2c successfully\n", __func__);
 	return 0;
-err_nfc_misc_unregister:
-	nfc_misc_unregister(nfc_dev, DEV_COUNT);
-err_mutex_destroy:
-	mutex_destroy(&nfc_dev->dev_ref_mutex);
-	mutex_destroy(&nfc_dev->read_mutex);
-	mutex_destroy(&nfc_dev->write_mutex);
-err_free_gpio:
-	gpio_free_all(nfc_dev);
-err_free_write_kbuf:
-	kfree(nfc_dev->write_kbuf);
-err_free_read_kbuf:
-	kfree(nfc_dev->read_kbuf);
-err_free_nfc_dev:
-	kfree(nfc_dev);
+err_free_irq:
+	device_init_wakeup(&client->dev, false);
+	free_irq(client->irq, nfc_dev);
+	gpio_set_ven(nfc_dev, 0);
+err_free_dwl_req_gpio:
+	if (gpio_is_valid(nfc_gpio->dwl_req))
+		gpio_free(nfc_gpio->dwl_req);
+err_free_irq_gpio:
+	gpio_free(nfc_gpio->irq);
+err_free_ven_gpio:
+	gpio_free(nfc_gpio->ven);
+err_put_nfc_dev:
+	kobject_put(&nfc_dev->kobj);
 err:
 	pr_err("%s: probing not successful, check hardware\n", __func__);
 	return ret;
@@ -387,27 +423,44 @@ err:
 /* Kernel 6.1+: remove callback returns void */
 void nfc_i2c_dev_remove(struct i2c_client *client)
 {
-        struct nfc_dev *nfc_dev = NULL;
+	struct nfc_dev *nfc_dev = NULL;
+	struct i2c_dev *i2c_dev = NULL;
+	unsigned long flags;
 
-        pr_info("%s: remove device\n", __func__);
-        nfc_dev = i2c_get_clientdata(client);
-        if (!nfc_dev) {
-                pr_err("%s: device doesn't exist anymore\n", __func__);
-                return;
-        }
-        if (nfc_dev->dev_ref_count > 0) {
-                pr_err("%s: device already in use\n", __func__);
-                return;
-        }
-        device_init_wakeup(&client->dev, false);
-        free_irq(client->irq, nfc_dev);
-        nfc_misc_unregister(nfc_dev, DEV_COUNT);
-        mutex_destroy(&nfc_dev->read_mutex);
-        mutex_destroy(&nfc_dev->write_mutex);
-        gpio_free_all(nfc_dev);
-        kfree(nfc_dev->read_kbuf);
-        kfree(nfc_dev->write_kbuf);
-        kfree(nfc_dev);
+	pr_info("%s: remove device\n", __func__);
+	nfc_dev = i2c_get_clientdata(client);
+	if (!nfc_dev) {
+		pr_err("%s: device doesn't exist anymore\n", __func__);
+		return;
+	}
+	i2c_dev = &nfc_dev->i2c_dev;
+	nfc_misc_unregister(nfc_dev, DEV_COUNT);
+
+	/* remove() cannot fail: make the I/O of files left open fail instead */
+	mutex_lock(&nfc_dev->dev_ref_mutex);
+	if (nfc_dev->dev_ref_count > 0)
+		pr_warn("%s: device removed while in use\n", __func__);
+	spin_lock_irqsave(&i2c_dev->irq_enabled_lock, flags);
+	WRITE_ONCE(nfc_dev->removed, true);
+	if (i2c_dev->irq_enabled) {
+		disable_irq_nosync(client->irq);
+		i2c_dev->irq_enabled = false;
+	}
+	spin_unlock_irqrestore(&i2c_dev->irq_enabled_lock, flags);
+	mutex_unlock(&nfc_dev->dev_ref_mutex);
+	/* wait for the I/O in flight: it still uses the client, IRQ and GPIOs */
+	wake_up(&nfc_dev->read_wq);
+	mutex_lock(&nfc_dev->read_mutex);
+	mutex_unlock(&nfc_dev->read_mutex);
+	mutex_lock(&nfc_dev->write_mutex);
+	mutex_unlock(&nfc_dev->write_mutex);
+
+	device_init_wakeup(&client->dev, false);
+	free_irq(client->irq, nfc_dev);
+	gpio_set_ven(nfc_dev, 0);
+	gpio_free_all(nfc_dev);
+	/* frees nfc_dev, unless a file is still open */
+	kobject_put(&nfc_dev->kobj);
 }
 
 int nfc_i2c_dev_suspend(struct device *device)

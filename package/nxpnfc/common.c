@@ -20,6 +20,7 @@
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 #include <linux/delay.h>
+#include <linux/slab.h>
 
 #include "common.h"
 
@@ -162,6 +163,22 @@ void gpio_free_all(struct nfc_dev *nfc_dev)
 		gpio_free(nfc_gpio->ven);
 }
 
+static void nfc_dev_release(struct kobject *kobj)
+{
+	struct nfc_dev *nfc_dev = container_of(kobj, struct nfc_dev, kobj);
+
+	mutex_destroy(&nfc_dev->dev_ref_mutex);
+	mutex_destroy(&nfc_dev->read_mutex);
+	mutex_destroy(&nfc_dev->write_mutex);
+	kfree(nfc_dev->read_kbuf);
+	kfree(nfc_dev->write_kbuf);
+	kfree(nfc_dev);
+}
+
+const struct kobj_type nfc_dev_ktype = {
+	.release = nfc_dev_release,
+};
+
 void nfc_misc_unregister(struct nfc_dev *nfc_dev, int count)
 {
 	pr_debug("%s: entry\n", __func__);
@@ -192,6 +209,8 @@ int nfc_misc_register(struct nfc_dev *nfc_dev,
 		return ret;
 	}
 	cdev_init(&nfc_dev->c_dev, nfc_fops);
+	/* an open file holds the cdev and, through its parent, nfc_dev */
+	cdev_set_parent(&nfc_dev->c_dev, &nfc_dev->kobj);
 	ret = cdev_add(&nfc_dev->c_dev, nfc_dev->devno, count);
 	if (ret < 0) {
 		pr_err("%s: failed to add cdev ret %d\n", __func__, ret);
@@ -238,6 +257,8 @@ static int nfc_ioctl_power_states(struct nfc_dev *nfc_dev, unsigned long arg)
 		set_valid_gpio(nfc_gpio->dwl_req, 0);
 		gpio_set_ven(nfc_dev, 0);
 		nfc_dev->nfc_ven_enabled = false;
+		/* a powered-off chip raises no IRQ: release a blocked read */
+		wake_up(&nfc_dev->read_wq);
 	} else if (arg == NFC_POWER_ON) {
 		nfc_dev->nfc_enable_intr(nfc_dev);
 		set_valid_gpio(nfc_gpio->dwl_req, 0);
@@ -301,12 +322,17 @@ long nfc_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long arg)
 		return -ENODEV;
 
 	pr_debug("%s: cmd = %x arg = %zx\n", __func__, cmd, arg);
-	if( cmd == NFC_SET_PWR ){
+	/* remove() takes this mutex before it releases the GPIOs and the IRQ */
+	mutex_lock(&nfc_dev->dev_ref_mutex);
+	if (nfc_dev->removed) {
+		ret = -ENODEV;
+	} else if (cmd == NFC_SET_PWR) {
 		ret = nfc_ioctl_power_states(nfc_dev, arg);
 	} else {
 		pr_err("%s: bad cmd %lu\n", __func__, arg);
 		ret = -ENOIOCTLCMD;
 	}
+	mutex_unlock(&nfc_dev->dev_ref_mutex);
 	return ret;
 }
 
@@ -318,6 +344,10 @@ int nfc_dev_open(struct inode *inode, struct file *filp)
 	pr_debug("%s: %d, %d\n", __func__, imajor(inode), iminor(inode));
 
 	mutex_lock(&nfc_dev->dev_ref_mutex);
+	if (nfc_dev->removed) {
+		mutex_unlock(&nfc_dev->dev_ref_mutex);
+		return -ENODEV;
+	}
 
 	filp->private_data = nfc_dev;
 
@@ -338,7 +368,7 @@ int nfc_dev_close(struct inode *inode, struct file *filp)
 
 	pr_debug("%s: %d, %d\n", __func__, imajor(inode), iminor(inode));
 	mutex_lock(&nfc_dev->dev_ref_mutex);
-	if (nfc_dev->dev_ref_count == 1) {
+	if (nfc_dev->dev_ref_count == 1 && !nfc_dev->removed) {
 		nfc_dev->nfc_disable_intr(nfc_dev);
 		set_valid_gpio(nfc_dev->configs.gpio.dwl_req, 0);
 	}
